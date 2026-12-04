@@ -702,22 +702,20 @@ it does not exist or if it is a file or a symbolic link."
       (or (and env (probe env))
           (try-runtime-home (parse (or (extern-alien "sbcl_runtime_home" c-string)
                                        "")))
-          ;; Handle a symlink
-          (let* ((runtime (extern-alien "sbcl_runtime" c-string))
-                 (pn (and runtime (parse runtime nil))))
-            (and pn
-                 (file-existsp pn) ; how could it not exist? It is the executing program
-                 (let ((pn (try-runtime-home (make-pathname :name nil
-                                                            :type nil
-                                                            :defaults pn))))
-                   ;; When sbcl_runtime gets assigned, it should have no symlinks within it, so there
-                   ;; is presumably no reason to call TRUENAME here. That doesn't matter, but what does
-                   ;; is that in the sitution where the contrib dir doesn't exist relative to the executable,
-                   ;; there was still a needless storm of lstat() calls - 15 in my case - from eagerly
-                   ;; calling realpath on the executable in a filesystem where that takes many round-trips
-                   ;; to a file server. I'm optimistically hoping that the install-test case added
-                   ;; in git rev 71f7507fc1 is still testing what it intended to.
-                   (when pn (truename pn)))))
+          ;; Handle a runtime that's a symlink in some random directory.
+          (with-alien ((runtime (* char) (extern-alien "sbcl_runtime" (* char)))
+                       (ptr (* char)
+                            (alien-funcall
+                             (extern-alien
+                              "sb_destpath"
+                              (function (* char)  (* char) c-string))
+                             runtime nil)))
+            (let* ((destpath (unless (null-alien ptr)
+                               (prog1 (cast ptr c-string)
+                                 (free-alien ptr))))
+                   (pn (and destpath (parse destpath nil))))
+              (when pn ;can be NIL: Windows or due to an fs race
+                (try-runtime-home (make-pathname :name nil :type nil :defaults pn)))))
           (probe (parse "."))))))
 
 (defun user-homedir-namestring (&optional username)
