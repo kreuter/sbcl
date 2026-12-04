@@ -64,9 +64,60 @@
 struct timespec lisp_init_time;
 
 static char libpath[] = "../lib/sbcl";
-/* Lisp consults these at some point or other. */
-char *sbcl_runtime_home;
+/*** Lisp consults these at some point or other. ***/
+/* sbcl_runtime: a pathname that (we hope) names the runtime.
+ *
+ * Here's how we use a runtime pathname, in chronological order by a
+ * feature's addition to SBCL:
+ *
+ * <Executable: initial commit baa0eaf2 (5 Feb 2006),
+ *   see also 3257c250 (7 Apr 2010)>
+ * 1. open the file to look for an embedded core
+ * 2. if we found an embedded core, open the file again to load it
+ * 3. in some SLAD calls, open the file again to stuff it in an
+ *    executable.
+ *
+ * <Fasl: 01488e5d (21 Jun 2009)>
+ * 4. put an absolute Lisp pathname that names the runtime in
+ *    *RUNTIME-PATHNAME*
+ * 5. write a runtime pathname in a shebang line at the top of a fasl
+ *
+ * <Movability: initial commit 75db4662 (19 Aug 2017), but changed
+ *    substantially between 2017 and 2020)>
+ * 6. derive candidate core file pathnames from a runtime pathname
+ * 7. derive candidate core file pathnames from a "resolved" runtime
+ *    pathname (by passing it thru realpath())
+ * 8. derive candidate contrib directory pathnames from a runtime
+ *    pathname (to
+ * 9. derive candidate contrib directory pathnames from a
+ *    resolved pathname that names the runtime.
+ *
+ * Note that
+ *
+ * - all but number 5 happen before any user code runs, so before any
+ *   chdir() is possible;
+ * - a relative pathname is sufficient for opening or finding files in
+ *   1, 2, 6, and 8, and can be in 3;
+ * - [though a relative runtime pathname can mess up SLAD after a
+ *   chdir(); and a relative homedir pathname can mess up REQUIRE
+ *   after a chdir(); but some users seem not to chdir()];
+ * - for every use other than opening the runtime itself, any
+ *   variability or non-determinism in sbcl_runtime can yield sporadic
+ *   failures for SBCL runs or user programs;
+ * - a resolved pathname can be expected to be suboptimal to store in
+ *   *RUNTIME-PATHNAME* or fasls, or to use as an input to
+ *   movability's probes 6 and 8. (Cf. the oft-mentioned case of using
+ *   symlinks to a content-addressed file organization; or in an
+ *   old-timey environment where symlinks resolve to absolute paths
+ *   that incorporate file server host names that the user doesn't
+ *   want to percolate out of an SBCL session.)
+ *
+ * So be careful when changing how sbcl_runtime gets set up. */
 char *sbcl_runtime;
+/* This is the directory portion of a pathname that names the runtime
+ * (but not always the directory portion of sbcl_runtime). */
+char *sbcl_runtime_home;
+/* A not-necessarily-relative pathname naming the core file. */
 char *core_string;
 #ifdef LISP_FEATURE_WIN32
     wchar_t
@@ -95,47 +146,6 @@ copied_existing_filename_or_null(char *filename)
         return copied_string(filename);
     }
 }
-
-#ifndef LISP_FEATURE_WIN32
-static char *
-copied_realpath(const char *pathname)
-{
-    char *messy, *tidy;
-    size_t len;
-
-    /* realpath() supposedly can't be counted on to always return
-     * an absolute path, so we prepend the cwd to relative paths */
-    messy = NULL;
-    if (pathname[0] != '/') {
-        messy = checked_malloc(PATH_MAX + 1);
-        if (getcwd(messy, PATH_MAX + 1) == NULL) {
-            free(messy);
-            return NULL;
-        }
-        len = strlen(messy);
-        snprintf(messy + len, PATH_MAX + 1 - len, "/%s", pathname);
-    }
-
-    tidy = checked_malloc(PATH_MAX + 1);
-#ifdef LISP_FEATURE_ANSI_COMPLIANT_LOAD_TRUENAME
-    if (realpath((messy ? messy : pathname), tidy) == NULL) {
-        if (messy)
-            free(messy);
-        free(tidy);
-        return NULL;
-    }
-#else
-    // I don't know why avoiding realpath shouldn't be the default behavior
-    // but I'm sure some user would complain if it were.
-    strcpy(tidy, (messy ? messy : pathname));
-#endif
-
-    if (messy)
-        free(messy);
-
-    return tidy;
-}
-#endif /* LISP_FEATURE_WIN32 */
 
 /* File system search routines in this file are a bit clearer if they
  * reuse a single buffer for successive candidates. (PATH_MAX+1) is
@@ -277,35 +287,21 @@ search_for_core ()
  * used when os_get_runtime_executable_path() returns NULL */
 #ifdef LISP_FEATURE_WIN32
 static char *
-search_for_executable(const char *argv0)
+search_for_executable(const char *argv0, char *buffer)
 {
     /* We probably should do this on Windows, too. I think
      * SearchPathW() is the Win32 routine for it. */
     return NULL;
 }
 #else /* LISP_FEATURE_WIN32 */
-/* copied_realpath() makes search_for_executable() effectively
- * untestable. Also, nothing in C needs the runtime pathname to be
- * either fully-resolved or even absolute. So search_for_executable()
- * should just return what testable_search_for_executable() does. */
-static char *testable_search_for_executable(const char *, char *);
 static char *
-search_for_executable(const char *argv0)
-{
-    char candidate[PATHSZ];
-    if (testable_search_for_executable(argv0, candidate))
-        return copied_realpath(candidate);
-    return NULL;
-}
-static char *
-testable_search_for_executable(const char *argv0, char *buffer)
+search_for_executable(const char *argv0, char *buffer)
 {
     if (buffer == NULL) {
         char buffer[PATHSZ];
-        if (testable_search_for_executable(argv0, buffer))
+        if (search_for_executable(argv0, buffer))
             return copied_string(buffer);
-        else
-            return NULL;
+        return NULL;
     }
     /* We've always used F_OK here. Should it be X_OK? */
     int accmode = F_OK;
@@ -717,7 +713,7 @@ dynamic_init(int argc, char **argv, char **envp)
     /* The OS method can return the dynamic linker's pathname if we're
      * invoked by '/lib/ld.so <executable>'. So try one found in $PATH
      * when it's not the same string we got from the OS. */
-    if (!core && (fs_pn = search_for_executable(argv[0]))) {
+    if (!core && (fs_pn = search_for_executable(argv[0], NULL))) {
         if (!os_pn || strcmp(os_pn, fs_pn)) {
             offset = search_for_embedded_core(fs_pn, &memsize_options);
             if (offset != -1) {
@@ -735,9 +731,30 @@ dynamic_init(int argc, char **argv, char **envp)
      * But because os_pn can be untrustworthy, let's always prefer the
      * one from search_for_executable(). */
     sbcl_runtime = NULL;
-    if (fs_pn) {
-        sbcl_runtime = fs_pn;
+    if (fs_pn) { /* Note: this currently never happens on Windows. */
         free(os_pn);
+        /* (This is for partial backward compatibility, and intended
+         * to be temporary pending some future refactoring of
+         * movability code.)
+         * Nothing in the runtime needs sbcl_runtime to be absolute.
+         * 3 things in Lisp might want an absolute runtime pathname:
+         * - the fasl shebang line,
+         * - the runtime pathname SLAD opens when saving an executable,
+         * - *SBCL-HOMEDIR-PATHNAME*.
+         * The first 2 are coded to compensate (silently or loudly) in
+         * case we can't absolutize. So those uses don't need getcwd()
+         * to happen now.
+         * But for the last few years when homedir has been derived
+         * from this variable it has been absolute. (But not when it's
+         * derived from argv[0] or $SBCL_HOME) So that's what this
+         * getcwd() is for. */
+        if (fs_pn[0] != '/') {
+            char wd[PATHSZ], abs[PATHSZ];
+            if (getcwd(wd, PATHSZ) && pathf(abs, "%s/%s", wd, fs_pn))
+                sbcl_runtime = copied_string(abs);
+        }
+        if (!sbcl_runtime)
+            sbcl_runtime = fs_pn;
     } else {
         /* XXX: in general, os_get_runtime_executable_path() is pretty
          * messy across Unices, so we probably shouldn't be using its
@@ -746,15 +763,33 @@ dynamic_init(int argc, char **argv, char **envp)
          * search_for_executable() there, and may have fewer reasons
          * to mistrust GetModuleFileNameA() there. */
         sbcl_runtime = os_pn;
-        free(fs_pn);
     }
 
+    /* Since 75db4662, movability has treated the directory part of
+     * argv[0] as the name of a directory containing the
+     * runtime. Using argv[0] this way has been just slightly flawed:
+     * an argv[0] containing a slash might not always be a pathname
+     * supplied to execve(), but a command some non-standard shell
+     * found in the $PATH. (Ain't Unix grand?) Now that
+     * search_for_executable() never discards its reverse-engineered
+     * interpretation of argv[0], we can use its result to validate if
+     * argv[0] names a file. And the point of trying to maintain this
+     * use of argv[0] is that when argv[0] is relative, any core and
+     * homedir pathnames we find to exist have come out relative, too.
+     * (And maybe some users prefer it that way?) */
+    sbcl_runtime_home = NULL;
+#ifndef LISP_FEATURE_WIN32
+    if (fs_pn && strcmp(fs_pn, argv[0]) == 0)
+        sbcl_runtime_home = dir_name(argv[0]);
+    if (sbcl_runtime != fs_pn)
+        free(fs_pn);
+#else
     sbcl_runtime_home = dir_name(argv[0]);
-    if (!sbcl_runtime_home) {
+#endif
+    if (!sbcl_runtime_home)
         sbcl_runtime_home = dir_name(sbcl_runtime);
-        if (!sbcl_runtime_home)
-            sbcl_runtime_home = libpath;
-    }
+    if (!sbcl_runtime_home)
+        sbcl_runtime_home = libpath;
 
     /* We ought to pick a style: pass down and/or return structs, or
      * just clobber globals, (parse_argv() does all 3.) */

@@ -34,7 +34,8 @@
 
 (define-load-time-global *core-string* "")
 (define-load-time-global *core-pathname* nil
-    "The absolute pathname of the running SBCL core.")
+    "An absolute pathname of the running SBCL core, or NIL if this
+cannot be determined.")
 (define-load-time-global *software-version* nil)
 (define-load-time-global *runtime-pathname* nil
     "An absolute pathname of the running SBCL runtime, or NIL if
@@ -81,12 +82,25 @@ make sure that the value names the currently-running runtime file.")
    :default *default-pathname-defaults*
    :explanation "with the current directory")
   (/show0 "setting *CORE-PATHNAME*")
-  (setf *core-pathname* (merge-pathnames (native-pathname *core-string*)))
+  (setf *core-pathname*
+        (let ((merged  (merge-pathnames (native-pathname *core-string*))))
+          ;; We've documented *CORE-PATHNAME* as an absolute pathname,
+          ;; so don't set it to a relative one.
+          (when (eql :absolute (pathname-directory merged))
+            merged)))
   (/show0 "setting *RUNTIME-PATHNAME*")
   (init-var-ignoring-errors
    *runtime-pathname*
-   (let ((string (sb-alien:extern-alien "sbcl_runtime" sb-alien:c-string)))
-     (when string (native-pathname string))))
+   (let* ((string (sb-alien:extern-alien "sbcl_runtime" sb-alien:c-string))
+          (pathname
+           ;; sbcl_runtime can sometimes be NULL.
+           (when string (native-pathname (possibly-base-stringize string))))
+          (merged
+           ;; sbcl_runtime can sometimes be relative
+           (when pathname (merge-pathnames pathname))))
+     ;; We've documented *RUNTIME-PATHNAME* as absolute.
+     (when (and merged (eql :absolute (car (pathname-directory merged))))
+       merged)))
   (init-var-ignoring-errors
    *sbcl-homedir-pathname* (sb-impl::%sbcl-homedir-pathname))
   (/show0 "leaving OS-COLD-INIT-OR-REINIT"))
