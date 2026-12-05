@@ -316,7 +316,7 @@ void* load_core_bytes(int fd, os_vm_offset_t offset, os_vm_address_t addr, os_vm
     if (buggy_map_private == 1) {
         off_t old = lseek(fd, 0, SEEK_CUR);
         lseek(fd, offset, SEEK_SET);
-        read(fd, addr, len);
+        if (read(fd, addr, len) < 0){} // intentionally ignored
         lseek(fd, old, SEEK_SET);
         return addr;
     }

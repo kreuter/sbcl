@@ -2107,7 +2107,9 @@ static void NO_SANITIZE_MEMORY preserve_pointer(os_context_register_t word, void
     if (found) gc_mark_obj(compute_lispobj(found));
 }
 
-static void sticky_preserve_pointer(os_context_register_t register_word, void* arg)
+
+static void __attribute__((unused))
+sticky_preserve_pointer(os_context_register_t register_word, void* arg)
 {
     // registers can be wider than words. This could accept uword_t as the arg type
     // but I like it to be directly callable with os_context_register.

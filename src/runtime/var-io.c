@@ -232,7 +232,7 @@ int decompress_vector(lispobj l_input, int input_offset,
 #else
     size_t result = ZSTD_decompress(output_buffer, buffer_length, src, compressedsize);
     if (result != (size_t)buffer_length)
-        lose("Zstd uncompressed size is wrong for input %p: %ld vs %d (%s)",
+        lose("Zstd uncompressed size is wrong for input %p: %zd vs %d (%s)",
              (void*)l_input, result, buffer_length, ZSTD_getErrorName(result));
 #endif
 
