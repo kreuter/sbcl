@@ -46,6 +46,10 @@ jobs:
       if: matrix.subfeatures == 'sse4'
       run: echo '(lambda (features) (list* :popcnt :sse4 features))' > customize-backend-subfeatures.lisp
 
+    - name: maybe-werror
+      if: ${{ github.repository != 'sbcl/sbcl' && contains(github.event.head_commit.message, '[fork -Werror]') }}
+      run: echo "CFLAGS=-Werror" >> $GITHUB_ENV
+
     - name: build
       env:
         SBCL_MAKE_TARGET_2_OPTIONS: --disable-ldb --disable-debugger
