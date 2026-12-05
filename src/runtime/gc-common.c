@@ -3172,7 +3172,7 @@ static void maybe_fix_hash_table(struct hash_table* ht, bool fix_bad)
     if (fix_bad) {
         lispobj* data = VECTOR(ht->pairs)->data;
         char m[] = "GC: marking table for rehash\n";
-        write(2, m, sizeof m-1); // (avoid possible stdio deadlock)
+        if (write(2, m, sizeof m-1)){} // (avoid possible stdio deadlock)
         data[1] |= make_fixnum(1);
         return;
     } else {
@@ -3199,7 +3199,7 @@ static void verify_hash_table_if_possible(struct hash_table* ht, bool fix_bad)
             char msg[100];
             int n = snprintf(msg, sizeof msg, "CAN NOT VERIFY: table %p count=%ld\n",
                              ht, fixnum_value(ht->_count));
-            write(2, msg, n);
+            if (write(2, msg, n)){}
         }
         return;
     }
