@@ -103,13 +103,6 @@ prereq(){
       echo 'standard error:'; } >&9
     { eval "$1" || { echo "exit status: $?" >&2 && exit 1; }; } 2>&9
 }
-# testit(){
-#     ( reportmark
-#       GOT="$(rungdb "$1")"
-#       "$PRINTF" 'wanted %s\ngot    %s\n' "$2" "$GOT"
-#       "$TEST" "$GOT" = "$2" ) >&9 2>&1
-# }
-#
 testit(){
     ( reportmark
       EXP="$1"
