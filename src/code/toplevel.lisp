@@ -361,23 +361,22 @@ SECONDS may be any non-negative real number."
            (destructuring-bind (opt . value) cons
              (ecase opt
                (:eval
-                (with-simple-restart (continue "Ignore runtime option --eval ~S."
-                                               value)
+                (with-simple-restart (nil "Ignore toplevel option --eval ~S."
+                                          value)
                   (multiple-value-bind (expr pos) (read-from-string value)
                     (if (eq value (read-from-string value nil value :start pos))
                         (eval expr)
                         (error "Multiple expressions in --eval option: ~S"
                                value)))))
                (:load
-                (with-simple-restart (continue "Ignore runtime option --load ~S."
-                                               value)
+                (with-simple-restart (nil "Ignore toplevel option --load ~S."
+                                          value)
                   (load (native-pathname value))))
                (:quit
                 (exit))))
            (flush-standard-output-streams)))
-    (with-simple-restart (abort "Skip rest of --eval and --load options.")
-      (dolist (option options)
-        (process-1 option)))))
+    (dolist (option options)
+      (process-1 option))))
 
 (defun process-script (script)
   (flet ((load-script (stream)
@@ -630,10 +629,12 @@ SECONDS may be any non-negative real number."
         (abort ()
           :report (lambda (s)
                     (write-string
-                     (if script
-                         ;; In case script calls (enable-debugger)!
-                         "Abort script, exiting lisp."
-                         "Skip to toplevel READ/EVAL/PRINT loop.")
+                     (cond (script
+                            ;; In case script calls (enable-debugger)!
+                            "Abort script, exiting lisp.")
+                           (finally-quit
+                            "Abort toplevel options, exiting lisp.")
+                           (t "Skip to toplevel READ/EVAL/PRINT loop."))
                      s))
           (/show0 "CONTINUEing from pre-REPL RESTART-CASE")
           (values))                     ; (no-op, just fall through)
@@ -642,6 +643,11 @@ SECONDS may be any non-negative real number."
           :test (lambda (c) (declare (ignore c)) (not script))
           (/show0 "falling through to EXIT from pre-REPL RESTART-CASE")
           (exit :code 1))))
+    ;; If we're here, (a) the user told us not to run a REPL, but
+    ;; (b) something went wrong while processing a sysinit file,
+    ;; --load, or --eval flag. Bail out.
+    (when finally-quit
+      (exit :code 1))
 
     ;; one more time for good measure, in case we fell out of the
     ;; RESTART-CASE above before one of the flushes in the ordinary

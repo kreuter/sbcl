@@ -31,10 +31,12 @@
         (assert (search expect err-string)))))
 
   ;; This tests an error that occur during EVAL
-  (let ((s (with-output-to-string (*error-output*)
-             (handler-bind ((error #'abort)) (load "data/wonky4.lisp")))))
-    (assert (search "While evaluating the form starting at line 16, column 1"
-                    s))))
+  (block nil
+    (let ((s (with-output-to-string (*error-output*)
+               (handler-bind ((error #'(lambda (c) c (return nil))))
+                 (load "data/wonky4.lisp")))))
+      (assert (search "While evaluating the form starting at line 16, column 1"
+                      s)))))
 
 ;;; Save this because we're going to mess up the path in the following SETQ.
 (defvar *parallel-load-source-file* (truename "parallel-fasl-load-test.lisp"))
@@ -356,7 +358,8 @@
            ;; compile and load the file, then invoke the continue restart on
            ;; the structure redefinition error
            (handler-bind ((error (lambda (c) (continue c))))
-             (let ((fasl (compile-file "bug-332.lisp")))
+             (let ((fasl (compile-file (merge-pathnames
+                                        "bug-332.lisp" *load-pathname*))))
                (load fasl)
                (ignore-errors (delete-file fasl))))))
     (stimulate-sbcl)

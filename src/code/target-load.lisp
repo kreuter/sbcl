@@ -61,7 +61,8 @@
   (maybe-announce-load stream verbose)
   (let* ((pathname (ignore-errors (translate-logical-pathname stream)))
          (native (when pathname (native-namestring pathname))))
-    (with-simple-restart (abort "Abort ~A file ~S." context native)
+    (with-simple-restart (nil "Stop ~A file ~S (returning NIL from LOAD)."
+                              context native)
      (labels ((condition-herald (c)
                 (declare (ignore c)) ; propagates up
                 (when (form-tracking-stream-p stream)
@@ -73,8 +74,8 @@
                             (car point) (cdr point)
                             (or pathname stream)))))
               (eval-form (form index)
-                (with-simple-restart (continue "Ignore error and continue ~A file ~S."
-                                               context native)
+                (with-simple-restart (nil "Ignore error and continue ~A file ~S."
+                                          context native)
                   (loop
                    (handler-bind ((serious-condition #'condition-herald))
                      (with-simple-restart (retry "Retry EVAL of current toplevel form.")
