@@ -41,7 +41,8 @@
                                          (unless (getf (sb-int:get-floating-point-modes) :traps)
                                            '(:no-float-traps))
                                          sb-impl:+internal-features+)))
-      (load file :external-format :utf-8))
+      (unless (load file :external-format :utf-8)
+        (error "Loading ~A failed." file)))
     (when (boundp 'test-util::*deferred-test-forms*)
       ;; Execute all tests that were wrapped in WITH-TEST
       (let ((holder test-util::*deferred-test-forms*))
@@ -76,7 +77,8 @@
             (push (list :unexpected-failure file :compile-failed) *failures*)
             (return-from cload-test))))
       (test-util::record-test-elapsed-time "(compile-file)" start-time)
-      (load fasl)
+      (unless (load fasl)
+        (error "Loading ~A failed." fasl))
       ;; TODO: as above, execute queued tests if within-file concurrency was enabled.
       )
     (summarize-within-file-elapsed-times file start-time)))

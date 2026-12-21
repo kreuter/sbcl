@@ -145,7 +145,8 @@
                        (:unexpected-success " Unexpected success:")
                        (:skipped-broken " Skipped (broken):")
                        (:skipped-disabled " Skipped (irrelevant):")
-                       (:skipped-unimplemented " Skipped (unimplemented):")))
+                       (:skipped-unimplemented " Skipped (unimplemented):")
+                       (:non-local-exit " Exited non-locally (broken):")))
                     (format t " ~a / ~s~%"
                             (enough-namestring (second fail))
                             (third fail)))))
