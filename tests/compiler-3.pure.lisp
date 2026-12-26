@@ -1738,3 +1738,93 @@
              (x (if q w (progn (opaque-identity 0) w))))
         (list (car x) v)))
    ((1 2 t) '(1 (1 2)) :test #'equal)))
+
+(with-test (:name :node-walking-loops)
+  (checked-compile
+   `(lambda (n)
+      (when (and n
+                 (not n))
+        (labels ((f (a)
+                   (f (- a))))
+          (f n)))))
+  (checked-compile
+   `(lambda (n)
+      (when (and n
+                 (not n))
+        (labels ((f (a)
+                   (f (* (ash a -2) 2))))
+          (f n)))))
+  (checked-compile
+   `(lambda (n)
+      (when (and (realp n) (< n 0) (> n 1))
+        (labels ((f (a)
+                   (f (floor (- a 3)))))
+          (f n)))))
+  (checked-compile
+   `(lambda (n)
+      (labels ((f (a)
+                 (f (the (integer 1 100) (ash (ash a 7) -7)))))
+        (when (and n (not n))
+          (f n)))))
+  (checked-compile
+   `(lambda (n)
+      (declare (optimize speed))
+      (if (and (integerp n) (not n))
+          (labels ((f (a)
+                     (g (round a)))
+                   (g (b)
+                     (f
+                      (ash
+                       (if (zerop (random 2))
+                           (ffloor (ash -1 7))
+                           b)
+                       5))))
+            (f n)))))
+  (checked-compile
+   `(lambda (n)
+      (declare (optimize speed))
+      (if (and (integerp n) (not n))
+          (labels ((f (a)
+                     (g (round a)))
+                   (g (b)
+                     (f
+                      (ash
+                       (if (zerop (random 2))
+                           (ffloor (ash -1 7))
+                           b)
+                       -5))))
+            (f n)))))
+  (checked-compile
+   `(lambda ()
+      (declare (optimize speed))
+      (let (a b)
+        (when a
+          (labels ((c (d)
+                     (e d))
+                   (e (g)
+                     (c (ash (if b 1 g) -5))))
+            (c a)))))))
+
+(with-test (:name :mv-bind-unused-values)
+  (checked-compile-and-assert
+      (:optimize :default)
+      `(lambda ()
+         (declare (optimize (debug 1)))
+         (multiple-value-bind (a b c)
+             (block nil
+               (eval (lambda () (return)))
+               (values 2 3))
+           (declare (ignore a))
+           (values b c)))
+    (() (values 3 nil))))
+
+(with-test (:name :replace-chain-types)
+  (checked-compile-and-assert
+      (:optimize :default)
+      `(lambda (p a)
+         (values
+          (aref (the (vector t) a) 0)
+          (case (mod (logand 53 p) 4)
+            ((0 1))
+            (2 (print 20)))))
+    ((3 #(1)) (values 1 nil))))

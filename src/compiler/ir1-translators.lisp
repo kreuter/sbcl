@@ -726,27 +726,17 @@ Return VALUE without evaluating it."
      (let ((ctran (make-ctran))
            (leaf (ir1-convert-lambda thing
                                      :maybe-add-debug-catch t
-                                     :allow-lambda-for-defun t)))
+                                     :allow-lambda-for-defun t
+                                     :globalp t)))
        (enclose start ctran (list leaf))
        (values leaf ctran)))
-    ;; Only because SLIME's swank/sbcl.lisp has #'(SB-INT:NAMED-LAMBDA ...).
-    ((typep thing '(cons (eql named-lambda) (cons t list)))
-     (deprecation-warn :early "SBCL" "2.7.0" 'function '(function named-lambda)
-                       'named-lambda)
-     (find-or-convert-fun-leaf `(lambda ,@(cddr thing)) start))
+    ((typep thing '(cons (eql named-lambda)))
+     (find-or-convert-fun-leaf (macroexpand-1 thing) start))
     ((legal-fun-name-p thing)
      (values (find-lexically-apparent-fun thing "as the argument to FUNCTION")
              start))
     (t
      (compiler-error "~S is not a legal function name." thing))))
-
-;;; Convert a lambda without referencing it, side-effecting the
-;;; compile-time environment. This is useful for converting named
-;;; lambdas not meant to have entry points during block compilation,
-;;; since references will create entry points.
-(def-ir1-translator %refless-defun ((thing) start next result)
-  (ir1-convert-lambda thing :maybe-add-debug-catch t :allow-lambda-for-defun t)
-  (ir1-convert start next result nil))
 
 (def-ir1-translator function ((thing) start next result)
   "FUNCTION name

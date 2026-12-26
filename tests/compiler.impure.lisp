@@ -3311,6 +3311,57 @@
     (assert (and (<= (length prefix) (length string))
                  (string= string prefix :end1 (length prefix))))))
 
+;;; The compiler's processing of a DEFUN shouldn't hide the actual source
+;;; form when a macro wrote the DEFUN.
+(with-test (:name :actual-source-form-in-warnings-from-macro-defun)
+  (dolist (definition '((defun key-froq (x &key y) (list x y (the fixnum "froq")))
+                        (progn (declaim (inline inline-froq))
+                               (defun inline-froq (x) (list x (the fixnum "froq"))))
+                        (defun dx-froq (x)
+                          (declare (dynamic-extent x))
+                          (list x (the fixnum "froq")))
+                        (defstruct (struct-froq (:constructor make-struct-froq ()))
+                          (x "froq" :type fixnum))))
+    (let ((output (get-output-stream-string
+                   (nth-value 2 (ctu:file-compile
+                                 ;; Copied, so that its forms have no source path
+                                 `((macrolet ((def () (copy-tree ',definition)))
+                                     (def))))))))
+      (assert (search (format nil "; ==>~%;   (THE FIXNUM \"froq\")") output)))))
+
+;;; A malformed DEFUN is reported once.
+(with-test (:name :malformed-defun-reported-once)
+  (dolist (definition '((defun malformed-froq (x) (declare . 3) x)
+                        (defun malformed-froq (&key (x 1 2 3))
+                          (declare (dynamic-extent x))
+                          x)
+                        (progn (declaim (ftype (function (double-float)) malformed-froq))
+                               (defun malformed-froq (x . y) x))
+                        (defun malformed-froq 3 4)))
+    (let ((output (get-output-stream-string
+                   (nth-value 2 (ctu:file-compile (list definition))))))
+      (assert (= (loop for start = 0 then (1+ pos)
+                       for pos = (search "caught ERROR" output :start2 start)
+                       while pos count t)
+                 1)))))
+
+(with-test (:name :%defun-with-variable-name)
+  (funcall (checked-compile '(lambda (name) (sb-impl::%defun name #'(lambda (x) (list x)))))
+           'variable-name-froq)
+  (assert (equal (funcall 'variable-name-froq 1) '(1))))
+
+(with-test (:name :call-malformed-inline-function)
+  (dolist (call '((malformed-inline 1)
+                  (funcall 'malformed-inline 1)
+                  (mapcar #'malformed-inline '(1))))
+    (multiple-value-bind (fasl failure-p output)
+        (ctu:file-compile `((declaim (inline malformed-inline))
+                            (defun malformed-inline (x &key a a) (list x a))
+                            (defun call-malformed-inline () ,call)))
+      (declare (ignore fasl))
+      (assert failure-p)
+      (assert (search "occurs more than once" (get-output-stream-string output))))))
+
 ;;; SB-MANUAL:@UNDERSTANDING-COMPILER-DIAGNOSTICS
 (with-test (:name :processing-path-and-actual-source-form-in-warnings-example)
   (let ((error-output

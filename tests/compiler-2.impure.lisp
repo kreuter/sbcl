@@ -262,6 +262,100 @@
   ((2d0) 2d0)
   ((-2d0) -2d0)))
 
+(defun unloaded-unboxed-xep (x) (list :old x))
+
+(with-test (:name (compile-file :unloaded :unboxed-xep))
+  (ctu:file-compile
+   `((declaim (ftype (function (double-float) double-float) unloaded-unboxed-xep))
+     (defun unloaded-unboxed-xep (x) (* x 2))))
+  (assert (equal (funcall (checked-compile '(lambda () (unloaded-unboxed-xep 1d0))))
+                 '(:old 1d0))))
+
+(defun unloaded-keyword-xep (x &key a) (list :old x a))
+(defun unloaded-keyword-xep-caller () (unloaded-keyword-xep 1 :a 2))
+
+(with-test (:name (compile-file :unloaded :keyword-xep))
+  (ctu:file-compile
+   `((defun unloaded-keyword-xep (x &key a b) (list x a b))))
+  (setf (fdefinition 'unloaded-keyword-xep)
+        (lambda (x &key a) (list :new x a)))
+  (assert (equal (unloaded-keyword-xep-caller) '(:new 1 2))))
+
+(with-test (:name (compile-file :same-file :unboxed-xep)
+            :skipped-on (not (or :arm64 :x86-64)))
+  (ctu:file-compile
+   `((declaim (ftype (function (double-float) (values double-float &optional))
+                     same-file-unboxed-xep))
+     (defun same-file-unboxed-xep (x) (* x 2))
+     (defun same-file-unboxed-xep-caller () (same-file-unboxed-xep 1d0)))
+   :load t)
+  (assert (equal (ctu:find-named-callees (fdefinition 'same-file-unboxed-xep-caller))
+                 '((sb-int:specialized-xep same-file-unboxed-xep
+                    (double-float) (values double-float &optional)))))
+  (assert (= (funcall 'same-file-unboxed-xep-caller) 2d0)))
+
+(declaim (ftype (function (double-float) (values t &optional)) reproclaimed-unboxed-xep))
+(defun reproclaimed-unboxed-xep (x) (list :old x))
+
+(with-test (:name (compile-file :reproclaimed :unboxed-xep)
+            :skipped-on (not (or :arm64 :x86-64)))
+  (ctu:file-compile
+   `((declaim (ftype (function (t) (values t &optional)) reproclaimed-unboxed-xep))
+     (defun reproclaimed-unboxed-xep-caller () (reproclaimed-unboxed-xep 1d0))
+     (defun reproclaimed-unboxed-xep (x) (list :new x)))
+   :load t)
+  (assert (equal (ctu:find-named-callees (fdefinition 'reproclaimed-unboxed-xep-caller))
+                 '(reproclaimed-unboxed-xep)))
+  (assert (equal (reproclaimed-unboxed-xep-caller) '(:new 1d0))))
+
+(with-test (:name (disassemble :unboxed-xep)
+            :skipped-on (not (or :arm64 :x86-64)))
+  (ctu:file-compile
+   `((declaim (ftype (function (double-float)) disassemble-unboxed-xep))
+     (defun disassemble-unboxed-xep (x)
+       (print "unboxed XEP body")
+       x))
+   :load t)
+  ;; The body is in the specialized XEP.
+  (assert (search "unboxed XEP body"
+                  (with-output-to-string (s)
+                    (disassemble 'disassemble-unboxed-xep :stream s)))))
+
+(with-test (:name (sb-disassem:disassemble-code-component :unboxed-xep)
+            :skipped-on (not (or :arm64 :x86-64)))
+  (ctu:file-compile
+   `((declaim (ftype (function (double-float)) disassemble-unboxed-xep-code))
+     (defun disassemble-unboxed-xep-code (x)
+       (declare (optimize speed))
+       (print "unboxed XEP body")
+       x))
+   :load t)
+  ;; Only padding before a function header is skipped, not the
+  ;; function's own entry, which jumps to the specialized XEP.
+  (with-input-from-string
+      (s (with-output-to-string (s)
+           (sb-disassem:disassemble-code-component
+            #'disassemble-unboxed-xep-code :stream s)))
+    (loop for line = (read-line s nil)
+          while line
+          when (search ".SKIP" line)
+            do (assert (search ".ENTRY" (read-line s))))))
+
+(with-test (:name (function-lambda-expression :unboxed-xep)
+            :skipped-on (not (or :arm64 :x86-64)))
+  (declaim (ftype (function (double-float)) unboxed-xep-source))
+  (let ((*evaluator-mode* :compile))
+    (eval '(defun unboxed-xep-source (x) x)))
+  (assert (equal (car (last (function-lambda-expression #'unboxed-xep-source)))
+                 '(block unboxed-xep-source x)))
+  (ctu:file-compile
+   `((declaim (optimize (debug 3)))
+     (declaim (ftype (function (double-float)) unboxed-xep-dumped-source))
+     (defun unboxed-xep-dumped-source (x) x))
+   :load t)
+  (assert (equal (car (last (function-lambda-expression #'unboxed-xep-dumped-source)))
+                 '(block unboxed-xep-dumped-source x))))
+
 ;;; Check that non-COMPILE-FILE'd evaluated forms do not retain any
 ;;; toplevel code.
 (let ((x 4))

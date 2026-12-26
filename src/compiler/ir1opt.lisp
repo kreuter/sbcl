@@ -1761,16 +1761,22 @@
                   ;; Convert.
                   (let* ((*inline-expansions*
                            (register-inline-expansion leaf call))
-                         (res (ir1-convert-inline-expansion leaf inlinep)))
-                    (when (or (eq inlinep 'maybe-inline)
-                              (policy call
-                                  (or (< speed space)
-                                      (< speed compilation-speed))))
-                      ;; Expand once
-                      (setf (defined-fun-functional leaf) res))
-                    (change-ref-leaf ref res)
-                    (unless ir1-converting-not-optimizing-p
-                      (locall-analyze-component *current-component*))))
+                         (res (catch 'ir1-error-abort
+                                (let ((*compiler-error-bailout*
+                                        (lambda (&optional condition)
+                                          (declare (ignore condition))
+                                          (throw 'ir1-error-abort nil))))
+                                  (ir1-convert-inline-expansion leaf inlinep)))))
+                    (when res
+                      (when (or (eq inlinep 'maybe-inline)
+                                (policy call
+                                    (or (< speed space)
+                                        (< speed compilation-speed))))
+                        ;; Expand once
+                        (setf (defined-fun-functional leaf) res))
+                      (change-ref-leaf ref res)
+                      (unless ir1-converting-not-optimizing-p
+                        (locall-analyze-component *current-component*)))))
                  (t
                   ;; If we've already converted, change ref to the converted
                   ;; functional.
@@ -1929,22 +1935,22 @@ not inlined.")
                      (leaf-has-source-name-p leaf)
                      (or (not (defined-fun-p leaf))
                          (not (eq (defined-fun-inlinep leaf) 'notinline)))
-                     (and info
-                          (or (and source-transform
-                                   (setf source-transform
-                                         (info :function :source-transform (leaf-%source-name leaf))))
-                              (and (ir1-attributep (fun-info-attributes info)
-                                                   predicate)
-                                   (let ((lvar (node-lvar call)))
-                                     (and lvar (not (if-p (lvar-dest lvar)))))))))
+                     (or (and source-transform
+                              (setf source-transform
+                                    (info :function :source-transform (leaf-%source-name leaf))))
+                         (and info
+                              (ir1-attributep (fun-info-attributes info)
+                                              predicate)
+                              (let ((lvar (node-lvar call)))
+                                (and lvar (not (if-p (lvar-dest lvar))))))))
                 (let ((name (leaf-%source-name leaf))
                       (dummies (make-gensym-list
                                 (length (combination-args call)))))
                   (if (functionp source-transform)
                       (let ((form `(,name ,@dummies)))
-                        (multiple-value-bind (transformed pass)
+                        (multiple-value-bind (transformed give-up)
                             (funcall source-transform form (node-lexenv call))
-                          (cond (pass)
+                          (cond (give-up)
                                 (t
                                  (when (show-transform-p *show-transforms-p* name)
                                    (show-transform "src" name transformed))
@@ -2031,9 +2037,9 @@ not inlined.")
                                            (let ((st (info :function :source-transform name)))
                                              (cond ((not st))
                                                    ((functionp st)
-                                                    (multiple-value-bind (transformed pass)
+                                                    (multiple-value-bind (transformed give-up)
                                                         (funcall st new-form (node-lexenv node))
-                                                      (cond (pass)
+                                                      (cond (give-up)
                                                             (t
                                                              (when (show-transform-p *show-transforms-p* name)
                                                                (show-transform "src" name transformed))
@@ -4079,6 +4085,9 @@ not inlined.")
 ;;; calls, but replace them with NILs in that case.
 (defun remove-unused-vars-in-mv-bind (uses fun &optional unknown-values)
   (let ((vars (lambda-vars fun)))
+    (unless unknown-values
+      (setf (lambda-vars fun)
+            (remove-if-not #'leaf-refs (lambda-vars fun))))
     (loop for use in uses
           do
           (flet ((make-nil (&optional (lvar (make-lvar use)))
@@ -4129,10 +4138,7 @@ not inlined.")
                    ;; A single NIL will do
                    (let ((lvar (node-lvar use)))
                      (delete-lvar-use use)
-                     (make-nil lvar))))))
-    (unless unknown-values
-      (setf (lambda-vars fun)
-            (remove-if-not #'leaf-refs (lambda-vars fun))))))
+                     (make-nil lvar))))))))
 
 ;;; If we see:
 ;;;    (multiple-value-bind

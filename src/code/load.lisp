@@ -657,8 +657,14 @@
              ;; you don't get to then ask for report on its coverage.
              (awhen (%fasl-input-codeblobs fasl-input)
                #+sb-xc-host (push it *!xc-covg-instrumented*)
-               #-sb-xc-host (atomic-push (list-to-weak-vector it)
-                                         (cdr *code-coverage-info*))))
+               #-sb-xc-host
+               (progn
+                 ;; Transfer coverage marks recorded at load time before
+                 ;; demoting to a weak vector, so top-level code that becomes
+                 ;; unreachable after LOAD does not lose its marks on GC.
+                 (sb-c:refresh-coverage-bits it)
+                 (atomic-push (list-to-weak-vector it)
+                              (cdr *code-coverage-info*)))))
         ;; Nuke the table and stack to avoid keeping garbage on
         ;; conservatively collected platforms.
         (nuke-fop-vector (%fasl-input-table fasl-input))
@@ -1228,6 +1234,12 @@
                   (%fasl-input-partial-source-info (fasl-input)))
                  (car *code-coverage-info*))
         (sb-c::make-coverage-instrumented-file paths (car extra) (cdr extra))))
+
+(defvar *fasl-note-handler* nil)
+(declaim (type (or function null) *fasl-note-handler*))
+(define-fop 125 (fop-annotate (thing) nil)
+  (let ((f *fasl-note-handler*))
+    (when (functionp f) (funcall f thing))))
 
 ;;; Primordial layouts.
 (macrolet ((frob (&rest specs)

@@ -870,7 +870,7 @@ possibly temporarily, because it might be used internally.")
    "PERMANENT-FNAME-P" "FSET"
    "SPECIALIZED-XEP" ; a particular subspecies of extended function name
    "FNAME-HAS-SPECIALIZED-XEP-P" "SET-FNAME-SPECIALIZED-XEP-NAME"
-   "KEYWORD-XEP-MASK-COUNT"
+   "KEYWORD-XEP-MASK-COUNT" "KEYWORD-XEP-NAME-P" "XEP-NAME-KEYS"
 
    "LEGAL-VARIABLE-NAME-P"
    "LEGAL-FUN-NAME-P" "LEGAL-FUN-NAME-OR-TYPE-ERROR"
@@ -2540,6 +2540,7 @@ is a good idea, but see SB-SYS re. blurring of boundaries.")
   (:export "*ASSEMBLER-ROUTINES*"
            "%ASM-ROUTINE-TABLE"
            "+BACKEND-FASL-FILE-IMPLEMENTATION+"
+           "RECORD-FASL-NOTE"
            "COMPUTE-FEATURES-AFFECTING-FASL-FORMAT"
            "*FASL-FILE-TYPE*"
            "+FASL-FILE-VERSION+"
@@ -2682,6 +2683,7 @@ is a good idea, but see SB-SYS re. blurring of boundaries.")
            "CALLEE-NFP-TN"
            "CATCH-BLOCK" "UNWIND-BLOCK"
            "CLOSURE-INIT" "CLOSURE-REF" "CLOSURE-INIT-FROM-FP"
+           "CODE-COVERAGE-MARKS"
            "CODE-IMMOBILE-P"
            "COMPARE-AND-SWAP-SLOT"
            "COMPILE-IN-LEXENV"
@@ -2787,6 +2789,7 @@ is a good idea, but see SB-SYS re. blurring of boundaries.")
            "SAP-READ-VAR-INTEGER" "SAP-READ-VAR-INTEGERF"
            "READ-VAR-STRING"
            "REFERENCE-TN" "REFERENCE-TN-LIST"
+           "REFRESH-COVERAGE-BITS"
            "REGISTER-INLINE-CONSTANT"
            "RESET-STACK-POINTER" "RESTORE-DYNAMIC-STATE"
            "RETURN-MULTIPLE" "SAVE-DYNAMIC-STATE" "STORAGE-BASE"
@@ -2811,7 +2814,7 @@ is a good idea, but see SB-SYS re. blurring of boundaries.")
            "TYPE-CHECK-ERROR" "UNBIND" "UNBIND-N" "UNBIND-TO-HERE"
            "UNSAFE" "UNSAFELY-FLUSHABLE" "UNWIND" "UWP-ENTRY"
            "UNPACK-CODE-FIXUP-LOCS"
-           "VERIFY-ARG-COUNT" "WITH-PARSED-KEYWORDS" "WRITE-PACKED-BIT-VECTOR"
+           "VERIFY-ARG-COUNT" "WRITE-PACKED-BIT-VECTOR"
            "WRITE-VAR-INTEGER" "WRITE-VAR-STRING" "XEP-ALLOCATE-FRAME"
            "XEP-SETUP-SP"
            "LABEL-ID" "FIXUP" "FIXUP-FLAVOR" "FIXUP-NAME" "FIXUP-OFFSET"
@@ -2863,7 +2866,6 @@ is a good idea, but see SB-SYS re. blurring of boundaries.")
            "GENERATE-CALL-SEQUENCE"
            "GENERATE-RETURN-SEQUENCE"
            "WITH-COMPILER-ERROR-RESIGNALLING"
-           "XDEFUN"                     ; extended defun for defstruct
 
 
            "BRANCH-IF" "MULTIWAY-BRANCH-IF-EQ"

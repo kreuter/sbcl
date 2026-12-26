@@ -42,9 +42,9 @@
       (dolist (lvar (ir2-block-popped old-ir2-block))
         (if (eq (node-block (lvar-dest lvar)) old-block)
             (old-popped lvar)
-            (new-popped lvar))
-        (setf (ir2-block-popped old-ir2-block) (old-popped))
-        (setf (ir2-block-popped new-ir2-block) (new-popped))))))
+            (new-popped lvar)))
+      (setf (ir2-block-popped old-ir2-block) (old-popped)
+            (ir2-block-popped new-ir2-block) (new-popped)))))
 
 (defun ir2-change-node-successor (node next-block)
   (let* ((node-block (node-block node))
@@ -89,18 +89,18 @@
 ;;; lvar's value.
 (defun annotate-1-value-lvar (lvar)
   (declare (type lvar lvar))
-  (let ((info (lvar-info lvar)))
+  (let ((info (lvar-info lvar))
+        (delayed-leaf (lvar-delayed-leaf lvar)))
     (aver (eq (ir2-lvar-kind info) :fixed))
-    (cond
-     ((lvar-delayed-leaf lvar)
-      (setf (ir2-lvar-kind info) :delayed)
-      ;; The TN of the leaf is where the debugger finds what it was bound to.
-      (when (lvar-substituted-var lvar)
-        (note-var-copy (lvar-substituted-var lvar) (lvar-delayed-leaf lvar))))
-     (t (let ((tn (make-normal-tn (ir2-lvar-primitive-type info))))
-          (setf (tn-type tn) (lvar-type lvar))
-          (setf (tn-leaf tn) (lvar-substituted-var lvar))
-          (setf (ir2-lvar-locs info) (list tn))))))
+    (cond (delayed-leaf
+           (setf (ir2-lvar-kind info) :delayed)
+           ;; The TN of the leaf is where the debugger finds what it was bound to.
+           (when (lvar-substituted-var lvar)
+             (note-var-copy (lvar-substituted-var lvar) delayed-leaf)))
+          (t (let ((tn (make-normal-tn (ir2-lvar-primitive-type info))))
+               (setf (tn-type tn) (lvar-type lvar))
+               (setf (tn-leaf tn) (lvar-substituted-var lvar))
+               (setf (ir2-lvar-locs info) (list tn))))))
   (ltn-annotate-casts lvar)
   (values))
 
@@ -164,7 +164,7 @@
        (neq (third name) '&key)
        (let* ((specifier (cadddr name))
               (type (and (neq specifier '*)
-                         (values-specifier-type (cadddr name)))))
+                         (values-specifier-type specifier))))
          (and (values-type-p type)
               (not (or (values-type-optional type)
                        (values-type-rest type)))
@@ -217,11 +217,12 @@
 (defun ltn-default-call (call)
   (declare (type combination call))
   (let ((kind (basic-combination-kind call))
-        (info (basic-combination-fun-info call)))
+        (info (basic-combination-fun-info call))
+        (args (basic-combination-args call)))
 
     (rewrite-full-call call)
 
-    (dolist (arg (basic-combination-args call))
+    (dolist (arg (union (basic-combination-args call) args))
       (unless (lvar-info arg)
         (setf (lvar-info arg)
               (make-ir2-lvar (primitive-type (lvar-type arg)))))
@@ -321,7 +322,9 @@
 
 (defun return-pass-through-p (return-node lvar)
   (declare (type creturn return-node) (type lvar lvar))
-  (when (vop-existsp :named sb-vm::return-pass-through)
+  (when (and (vop-existsp :named sb-vm::return-pass-through)
+             ;; backtraces can't see arguments, because they are not saved
+             (policy return-node (< debug 2)))
     (let ((use (lvar-uses lvar)))
       (cond ((node-p use)
              (and (basic-combination-p use)
@@ -329,7 +332,7 @@
                   (not (node-tail-p use))
                   (eq use (block-last (node-block use)))
                   (pass-through-path-p (node-block use) (node-block return-node))))
-            ((and (consp use) (= (length use) 2))
+            ((= (length use) 2)
              (let ((call-node (find-if (lambda (u)
                                          (and (basic-combination-p u)
                                               (eq (basic-combination-kind u) :full)))
@@ -971,21 +974,17 @@
               (lose1 "etc.")
               (return))
             (let* ((type (template-type loser))
-                   (valid (valid-fun-use call type))
-                   (strict-valid (valid-fun-use call type)))
+                   (valid (valid-fun-use call type)))
               (lose1 "unable to do ~A (cost ~W) because:"
                      (or (template-note loser) (template-name loser))
                      (template-cost loser))
               (cond
-               ((and valid strict-valid)
-                (strange-template-failure loser call #'lose1))
-               ((not valid)
-                (aver (not (valid-fun-use call type
-                                          :lossage-fun #'lose1
-                                          :unwinnage-fun #'lose1))))
-               (t
-                (aver safe-p)
-                (lose1 "can't trust output type assertion under safe policy")))
+                (valid
+                 (strange-template-failure loser call #'lose1))
+                (t
+                 (aver (not (valid-fun-use call type
+                                           :lossage-fun #'lose1
+                                           :unwinnage-fun #'lose1)))))
               (notes 1))))
 
         (let ((*compiler-error-context* call))
@@ -1038,13 +1037,14 @@
         (ltn-default-call call)
         (when (let ((funleaf (environment-lambda (node-environment call)))
                     (name (lvar-fun-name (combination-fun call))))
+                (when (typep name '(cons (eql specialized-xep)))
+                  (setq name (second name)))
                 (and (leaf-has-source-name-p funleaf)
                      (eq name (leaf-source-name funleaf))
                      (not (static-fdefn-p name))
-                     (let ((info (basic-combination-fun-info call)))
-                       (not (or (fun-info-ir2-convert info)
-                                (ir1-attributep (fun-info-attributes info)
-                                                recursive))))))
+                     (not (or (fun-info-ir2-convert info)
+                              (ir1-attributep (fun-info-attributes info)
+                                              recursive)))))
           (let ((*compiler-error-context* call))
             (compiler-warn "~@<recursion in known function definition~2I ~
                             ~_policy=~S ~_arg types=~S~:>"
@@ -1088,7 +1088,7 @@
       (ltn-annotate-cast node))))
 
 (defun ltn-annotate-cast (cast)
-  (declare (type cast))
+  (declare (type cast cast))
   (let ((2lvar (lvar-info (node-lvar cast)))
         (value (cast-value cast)))
     (aver 2lvar)

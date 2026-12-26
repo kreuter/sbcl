@@ -6555,13 +6555,5 @@
 
 ;;; Only DEFUN gives a function a legal function name.
 (with-test (:name (sb-int:named-lambda :legal-function-name))
-  (multiple-value-bind (fun failure-p warnings style-warnings)
-      (checked-compile `(lambda (x)
-                          (sb-int:named-lambda named-lambda-legal-name (y)
-                            (list x y)))
-                       :allow-style-warnings 'sb-ext:early-deprecation-warning)
-    (declare (ignore failure-p warnings))
-    (assert style-warnings)
-    (let ((fun (funcall fun 1)))
-      (assert (equal (funcall fun 2) '(1 2)))
-      (assert (equal (sb-kernel:%fun-name fun) "NAMED-LAMBDA-LEGAL-NAME")))))
+  (dolist (name '(named-lambda-legal-name (setf named-lambda-legal-name)))
+    (assert-error (compile nil `(lambda (x) (declare (sb-c::lambda-debug-name ,name)) x)))))

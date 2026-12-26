@@ -1466,6 +1466,18 @@
     (when (eq (lambda-home fun) fun)
       (return fun))))
 
+(declaim (inline node-home-lambda-eq))
+(defun node-home-lambda-eq (node lambda)
+  (declare (type node node))
+  (do ((fun (lexenv-lambda (node-lexenv node))
+            (lexenv-lambda (lambda-call-lexenv fun))))
+      ((not (functional-kind-eq fun deleted zombie let mv-let assignment))
+       (or (eq fun lambda)
+           (eq (lambda-home fun) lambda)))
+    (when (or (eq fun lambda)
+              (eq (lambda-home fun) lambda))
+      (return t))))
+
 (declaim (maybe-inline node-environment))
 (defun node-environment (node)
   (declare (type node node) #-sb-xc-host (inline node-home-lambda))
@@ -2406,13 +2418,13 @@
 (defun delete-ref (ref)
   (declare (type ref ref))
   (let* ((leaf (ref-leaf ref))
-         (refs (delq1 ref (leaf-refs leaf)))
-         (home (node-home-lambda ref)))
+         (refs (delq1 ref (leaf-refs leaf))))
     (setf (leaf-refs leaf) refs)
-    (when (and (typep leaf '(or clambda lambda-var))
-               (not (find home refs :key #'node-home-lambda)))
-      ;; It was the last reference from this lambda, remove it
-      (sset-delete leaf (lambda-calls-or-closes home)))
+    (when (typep leaf '(or clambda lambda-var))
+      (let ((home (node-home-lambda ref)))
+        (when (not (find home refs :key #'node-home-lambda))
+          ;; It was the last reference from this lambda, remove it
+          (sset-delete leaf (lambda-calls-or-closes home)))))
     (if refs
         (typecase leaf
           (clambda (or (maybe-let-convert leaf)
@@ -3484,22 +3496,10 @@ is :ANY, the function name is not checked."
 ;;; resulting of the evaluation. If an error is signalled during the
 ;;; application, then return the condition and NIL as the
 ;;; second value.
-;;; If FUNCTION names a keyword-specialized XEP, then:
-;;; 1) APPLY does not take an extended-function-designator, and the specialized
-;;;    XEP fdefn may not have been created yet (e.g., an interpreted FOLDABLE stem),
-;;;    so use (OR (FBOUNDP function) (REKEYWORDIFYING-CLOSURE function)).
-;;; 2) for passing fewer keywords than SUPPLIEDP-MASK-MIN-KEYWORDS, unsupplied keywords
-;;;    need to become the unbound-marker.
 (defun careful-call (function args)
   (declare (type list args))
   (handler-case
-      (cond #-sb-xc-host
-            ((typep function '(cons (eql specialized-xep)))
-             ;; Unboxed specialized XEPs can't get here, because those are stuffed in much later.
-             ;; Therefore FUNCTION has to be (SPECIALIZED-XEP name &KEY N ...)
-             (apply-keyword-specialized-xep function args))
-            (t
-             (apply (cross (the (or function symbol) function)) args)))
+      (apply (cross (the (or function symbol) function)) args)
     ((or floating-point-overflow floating-point-inexact floating-point-underflow)
         (c)
       (values c nil t))

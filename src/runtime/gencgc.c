@@ -2132,9 +2132,13 @@ static void pin_exact_root(lispobj obj)
 
     // 1. pointerness
     if (!is_lisp_pointer(obj)) return;
-    // 2. If not moving, then pinning is irrelevant. 'obj' is a-priori live given
-    //    the reference from *PINNED-OBJECTS*, and obviously it won't move.
-    if (!compacting_p()) return;
+    // 2. If not moving, then pinning is irrelevant, but callers whose roots are
+    //    not otherwise traced (e.g., boxed registers and call-chain code in
+    //    pin_call_chain_and_boxed_registers) still need 'obj' marked live.
+    if (!compacting_p()) {
+        gc_mark_obj(obj);
+        return;
+    }
     // 3. If the pointer is in immobile space, preserve it.
     page_index_t page = find_page_index((void*)obj);
     if (page < 0) {
@@ -3081,7 +3085,7 @@ static void __attribute__((unused)) maybe_pin_code(lispobj addr) {
             immobile_space_preserve_pointer((void*)addr);
         return;
     }
-    if (immune_set_memberp(page)) return;
+    if (compacting_p() && immune_set_memberp(page)) return;
 
     struct code* code = (struct code*)dynamic_space_code_from_pc((char *)addr);
     if (code) {
@@ -3337,24 +3341,22 @@ __attribute__((unused)) static void check_contiguity()
 
 static void maybe_pin_csp_guard_page (__attribute__((unused)) struct thread* th) {
     /* Normally the pages are unprotected in sig_stop_for_gc_handler,
-     * except if things weren't stopped. */
-#if defined LISP_FEATURE_NONSTOP_FOREIGN_CALL || defined LISP_FEATURE_SB_SAFEPOINT
-    if (th->state_word.control_stack_guard_page_protected)
+     * except if things weren't stopped. Only precise-GC targets scavenge
+     * (and write to) the control stack during compacting GC; conservative
+     * targets only read it via preserve_pointer() in conservative_stack_scan(),
+     * and raw stack words must never be passed to pin_exact_root(). */
+#if GENCGC_IS_PRECISE && (defined LISP_FEATURE_NONSTOP_FOREIGN_CALL || defined LISP_FEATURE_SB_SAFEPOINT)
+    if (!compacting_p() || th->state_word.control_stack_guard_page_protected)
         return;
     lispobj* return_page = (lispobj *) CONTROL_STACK_RETURN_GUARD_PAGE(th);
-    lispobj* addr;
-
-    /* Don't bother unprotecting/reprotecting the pages, just pin everything. */
-#ifdef LISP_FEATURE_STACK_GROWS_DOWNWARD_NOT_UPWARD
-    lispobj* return_page_end = (lispobj *)((os_vm_address_t)return_page + STACK_GUARD_SIZE);
-    for (addr = return_page; addr < return_page_end; addr++)
-        pin_exact_root(*addr);
-#else
     lispobj* guard_page = (lispobj *) CONTROL_STACK_GUARD_PAGE(th);
-    for (addr = return_page; addr < guard_page; addr++)
-        pin_exact_root(*addr);
-#endif
+    lispobj* csp = (lispobj *) access_control_stack_pointer(th);
+    lispobj* end = csp < guard_page ? csp : guard_page;
 
+    /* Don't bother unprotecting/reprotecting the pages, just pin everything
+     * on the return guard page that scavenge_control_stack() will visit. */
+    for (lispobj* addr = return_page; addr < end; addr++)
+        pin_exact_root(*addr);
 #endif
 }
 

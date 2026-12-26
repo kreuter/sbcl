@@ -1169,7 +1169,6 @@
 (defknown endp (list) boolean (foldable flushable movable))
 (defknown list-length (proper-or-circular-list) (or index null) (foldable unsafely-flushable))
 (defknown (nth fast-&rest-nth) (unsigned-byte list) t (foldable flushable))
-(defknown fast-&rest-kw (fixnum list) (values t t) (foldable flushable))
 (defknown nthcdr (unsigned-byte list) t (foldable unsafely-flushable))
 
 (defknown last (list &optional unsigned-byte) t (foldable flushable))
@@ -1589,6 +1588,7 @@
     (unsafely-flushable))
 
 (defknown sb-vm::fill-pointer-error (t) nil (no-verify-arg-count))
+(defknown division-by-zero (t) nil (always-translatable))
 
 (defknown vector-push (t (modifying complex-vector)) (or index null) ())
 (defknown vector-push-extend (t (modifying complex-vector) &optional (and index (integer 1))) index
@@ -2279,7 +2279,6 @@
 
 (defknown %rest-values (t t t t) * (always-translatable))
 (defknown %rest-ref (t t t t &optional boolean) * (always-translatable))
-(defknown %rest-kw-arg (t t t t) (values t t) (always-translatable))
 (defknown %rest-elt (t t t t &optional boolean) * (always-translatable))
 (defknown %rest-length (t t t) * (always-translatable))
 (defknown %rest-null (t t t t) * (always-translatable))

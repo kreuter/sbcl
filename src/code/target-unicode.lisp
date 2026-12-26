@@ -856,12 +856,13 @@ disappears when accents are placed on top of it, and NIL otherwise."
       (char-lowercase char)))
 
 (defun string-somethingcase (fn string special-fn &key (start 0) end)
+  ;; SPECIAL-FN gets the length of STRING, not END: the context of a
+  ;; SpecialCasing.txt condition is the whole string.
   (let (result
-        (end (or end
-                 (length string))))
-    (loop for index from start below end
+        (length (length string)))
+    (loop for index from start below (or end length)
           for char = (char string index)
-          for cased = (or (funcall special-fn char index end)
+          for cased = (or (funcall special-fn char index length)
                           (funcall fn char))
           do (loop for c in cased
                    unless (eq c :none)
@@ -909,11 +910,15 @@ Win32 only)."
           (list (code-char #x0130)))
          (t nil)))))
 
-(defun lowercase (string &key locale (start 0) end)
+(defun lowercase (string &key locale)
   "Return the full lowercase of STRING according to the Unicode standard.
 The result is not guaranteed to have the same length as the input.
 :LOCALE has the same semantics as the :LOCALE argument to UPPERCASE."
   (when (eq locale t) (setf locale (get-user-locale)))
+  (lowercase-substring string locale))
+
+(defun lowercase-substring (string locale &optional (start 0) end)
+  #-sb-unicode (declare (ignore locale))
   (string-somethingcase
    #'char-lowercase string
    #-sb-unicode (constantly nil)
@@ -921,7 +926,7 @@ The result is not guaranteed to have the same length as the input.
    #'(lambda (char index end)
        (cond
          ((and (char= char (code-char #x03A3))
-               (loop for i from (1- index) downto start
+               (loop for i from (1- index) downto 0
                      for c = (char string i)
                      do (cond ((cased-p c) (return t))
                               ((case-ignorable-p c))
@@ -957,7 +962,7 @@ The result is not guaranteed to have the same length as the input.
           (cond
             ((char= char (code-char #x0130)) (list #\i))
             ((and (char= char (code-char #x0307))
-                  (loop for i from (1- index) downto start
+                  (loop for i from (1- index) downto 0
                         for c = (char string i)
                         do (case (combining-class c)
                              (0 (return (char= c #\I)))
@@ -985,17 +990,25 @@ be longer than the input.
 :LOCALE has the same semantics as the :LOCALE argument to UPPERCASE."
   (when (eq locale t) (setf locale (get-user-locale)))
   (let ((words (words string))
+        (start 0)
         (cased nil))
     (loop for word in words
           for first-cased = (or (position-if #'cased-p word) 0)
           for initial = (char word first-cased)
           do (let ((up (char-titlecase initial))
-                   (down (lowercase word :start (1+ first-cased))))
+                   (down (lowercase-substring
+                          string locale (+ start first-cased 1) (+ start (length word)))))
                #+sb-unicode
                (progn
                  (cond ((or (eql locale :tr) (eql locale :az))
                         (when (eql initial #\i)
                           (setf up `(,(code-char #x0130)))))
+                       ((and (eql locale :nl)
+                             (member initial '(#\i #\I))
+                             (> (length down) 0)
+                             (eql (char down 0) #\j))
+                        (setf up '(#\I #\J)
+                              down (subseq down 1)))
                        ((and (eql locale :lt)
                              (soft-dotted-p initial)
                              (eql (find-if
@@ -1003,9 +1016,9 @@ be longer than the input.
                                      (find (combining-class c) '(0 230))) down)
                                   (code-char #x0307)))
                         (setf down (delete (code-char #x0307) down :count 1)))))
-               (push (concatenate 'string
-                                  (subseq word 0 first-cased)
-                                  up down) cased)))
+               (push (concatenate 'string (subseq word 0 first-cased) up down)
+                     cased)
+               (incf start (length word))))
     ;; FIXME: don't use apply
     (apply #'concatenate 'string (nreverse cased))))
 

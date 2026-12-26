@@ -123,12 +123,11 @@
   ;; legal name?
   (check-fun-name name)
 
-  ;; KLUDGE: This can happen when e.g. compiling a NAMED-LAMBDA, and
-  ;; isn't guarded against elsewhere -- so we want to assert package
-  ;; locks here. The reason we do it only when stomping on existing
-  ;; stuff is because we want to keep (WITHOUT-PACKAGE-LOCKS (DEFUN
-  ;; LOCKED:FOO ...)) viable, which requires no compile-time
-  ;; violations in the harmless cases.
+  ;; KLUDGE: This isn't guarded against elsewhere -- so we want to
+  ;; assert package locks here. The reason we do it only when stomping
+  ;; on existing stuff is because we want to keep
+  ;; (WITHOUT-PACKAGE-LOCKS (DEFUN LOCKED:FOO ...)) viable, which
+  ;; requires no compile-time violations in the harmless cases.
   (with-single-package-locked-error ()
     (flet ((assert-it ()
              (assert-symbol-home-package-unlocked name "proclaiming ~S as a function")))
@@ -674,10 +673,13 @@ Currently, this has an effect only for structure types.")
         (optimize
          (multiple-value-bind (new-policy specified-qualities)
              (process-optimize-decl form *policy*)
-           (when (and (boundp '*compilation*)
-                      ;; Should I also examine *COMPILE-TIME-EVAL* here? I don't think so.
-                      (listp (saved-optimize-decls *compilation*)))
-             (push form (saved-optimize-decls *compilation*)))
+           (cond ((and (boundp '*compilation*)
+                       ;; Should I also examine *COMPILE-TIME-EVAL* here? I don't think so.
+                       (listp (saved-optimize-decls *compilation*)))
+                  (push form (saved-optimize-decls *compilation*)))
+                 ((and (boundp '*compilation*)
+                       (not (policy= *policy* new-policy)))
+                  (record-fasl-note `(optimize . ,(policy-to-decl-spec new-policy)))))
            (setq *policy* new-policy)
            (warn-repeated-optimize-qualities new-policy specified-qualities)))
         (muffle-conditions
